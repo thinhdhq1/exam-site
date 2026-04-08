@@ -593,7 +593,7 @@ function startExam() {
   questions = pool.slice(0, count);
 
   if (INVALID_QUESTION_IDS.length > 0) {
-    toast('Da bo qua ' + INVALID_QUESTION_IDS.length + ' cau bi thieu dap an/option trong du lieu goc.');
+    showToast('Da bo qua ' + INVALID_QUESTION_IDS.length + ' cau bi thieu dap an/option trong du lieu goc.');
   }
 
   answers  = {};
