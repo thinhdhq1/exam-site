@@ -1507,50 +1507,55 @@ function findMatchedConcepts(lowerQ, lowerA, limit) {
 }
 
 function buildQuestionAnalysis(q, topics, requirements, matchedService) {
-  const parts = [];
-  if (topics.length) {
-    parts.push('🏷️ <strong>Chủ đề trọng tâm:</strong> ' + topics.join(', ') + '.');
-  }
-  if (requirements.length) {
-    parts.push('🎯 <strong>Từ khóa ra quyết định:</strong> ' + requirements.join(', ') + '. Trong đề AWS AIF-C01, đây là các điều kiện dùng để loại trừ các phương án không tối ưu và chọn dịch vụ/phương pháp phù hợp nhất.');
-  }
-  if (matchedService) {
-    parts.push('🧩 <strong>Dịch vụ/công nghệ mà đáp án nhắm tới:</strong> ' + matchedService.name + '. Nghĩa là đề không chỉ hỏi kiến thức lý thuyết, mà đang kiểm tra việc ghép đúng bài toán với đúng managed service hoặc kỹ thuật AI/ML của AWS.');
-  }
-  parts.push('📝 <strong>Cách đọc câu hỏi:</strong> trước tiên xác định bài toán thực sự là gì, sau đó xem đề ưu tiên chi phí, tốc độ, tính đơn giản, khả năng mở rộng, hay yêu cầu responsible AI. Đáp án đúng là phương án thỏa điều kiện quan trọng nhất chứ không phải phương án "mạnh nhất" về mặt kỹ thuật.');
-  return parts.join('<br><br>');
+  const topTopics = topics.slice(0, 3);
+  const topReqs = requirements.slice(0, 3);
+  const bullets = [];
+
+  if (topTopics.length) bullets.push('<strong>Chủ đề:</strong> ' + topTopics.join(', '));
+  if (topReqs.length) bullets.push('<strong>Keyword chốt đáp án:</strong> ' + topReqs.join(', '));
+  if (matchedService) bullets.push('<strong>Dịch vụ/khái niệm trung tâm:</strong> ' + matchedService.name);
+
+  bullets.push('<strong>Cách làm câu AIF-C01:</strong> ưu tiên keyword yêu cầu (least effort, cost-effective, no-code, security, explainability) trước, sau đó mới so khả năng kỹ thuật.');
+  return '<ul style="margin:.2rem 0 .2rem 1rem;padding:0;line-height:1.6;">' + bullets.map(b => '<li>' + b + '</li>').join('') + '</ul>';
 }
 
 function buildDetailedCorrectExplanation(q, matchedService, matchedConcepts, requirements) {
   const lowerQ = q.question.toLowerCase();
   const correctText = q.options[q.answer] || '';
   const lowerA = correctText.toLowerCase();
-  const blocks = [];
+  const bullets = [];
 
-  blocks.push('<strong>1. Vì sao đáp án này đúng trong đúng ngữ cảnh đề bài</strong><br>' + buildDirectFitExplanation(lowerQ, lowerA, matchedService, requirements));
+  bullets.push('Đáp án đúng vì khớp trực tiếp yêu cầu của đề, không chỉ liên quan chủ đề chung.');
+
+  if (requirements.includes('ít công sức triển khai') && /prompt|instruction|system|role/i.test(lowerA)) {
+    bullets.push('Đề ưu tiên <strong>least effort</strong> nên prompt engineering là lựa chọn chuẩn trước fine-tuning.');
+  }
+  if (requirements.includes('tối ưu chi phí') && /rag|knowledge base|prompt|managed|serverless|bedrock/i.test(lowerA)) {
+    bullets.push('Đề có keyword <strong>cost-effective</strong>, nên ưu tiên giải pháp managed và không retrain nếu chưa cần.');
+  }
+  if (requirements.includes('không cần viết code') && /canvas|visual|point.and.click|no.code/i.test(lowerA)) {
+    bullets.push('Keyword <strong>no-code/non-technical</strong> dẫn về công cụ no-code thay vì workflow data science truyền thống.');
+  }
+  if (requirements.includes('khả năng giải thích') && /clarify|shap|model card|pdp/i.test(lowerA)) {
+    bullets.push('Đề hỏi explainability nên đáp án phải là công cụ giải thích dự đoán (SHAP/PDP/Model Card), không phải tăng accuracy.');
+  }
+  if (requirements.includes('bảo mật và quyền truy cập') && /iam|kms|encrypt|permission|role/i.test(lowerA)) {
+    bullets.push('Đề thuộc security/governance: đáp án đúng nằm ở IAM/KMS/encryption/least privilege.');
+  }
 
   if (matchedService) {
-    blocks.push('<strong>2. Kiến thức AWS cần nắm về dịch vụ này</strong><br>' + buildServiceExplanation(matchedService, lowerQ, lowerA));
+    const shortDesc = (matchedService.desc || '').split('.')[0] || matchedService.desc;
+    bullets.push('<strong>' + matchedService.name + ':</strong> ' + shortDesc + '.');
+    if (matchedService.useCase) bullets.push('<strong>Use case chuẩn:</strong> ' + matchedService.useCase);
   }
 
   const domainBlock = buildDomainSpecificExplanation(lowerQ, lowerA, matchedService);
   if (domainBlock) {
-    blocks.push('<strong>3. Phân tích theo domain AWS Certified AI Practitioner</strong><br>' + domainBlock);
+    bullets.push('<strong>Liên hệ domain thi:</strong> ' + domainBlock.split('<br><br>')[0]);
   }
 
-  if (matchedConcepts.length) {
-    blocks.push('<strong>4. Khái niệm cốt lõi đứng sau đáp án</strong><br>' + matchedConcepts.map(({ concept }) => {
-      return '<div style="margin-bottom:.7rem"><strong>' + concept.title + ':</strong> ' + formatConceptDetail(concept.detail) + '</div>';
-    }).join(''));
-  }
-
-  const implementationBlock = buildImplementationReasoning(lowerQ, lowerA, matchedService);
-  if (implementationBlock) {
-    blocks.push('<strong>5. Nếu triển khai thực tế trên AWS thì vì sao cách này hợp lý</strong><br>' + implementationBlock);
-  }
-
-  blocks.push('<strong>6. Kết luận</strong><br>' + buildConclusion(lowerQ, correctText, matchedService, requirements));
-  return blocks.join('<br><br>');
+  if (bullets.length > 7) bullets.length = 7;
+  return '<ul style="margin:.2rem 0 .2rem 1rem;padding:0;line-height:1.6;">' + bullets.map(b => '<li>' + b + '</li>').join('') + '</ul>';
 }
 
 function buildDirectFitExplanation(lowerQ, lowerA, matchedService, requirements) {
@@ -1681,15 +1686,15 @@ function buildImplementationReasoning(lowerQ, lowerA, matchedService) {
 function buildKeyConcepts(matchedConcepts, matchedService) {
   const parts = [];
   if (matchedService) {
-    parts.push('<strong>Dịch vụ cần nhớ:</strong> ' + matchedService.name + ' là đáp án chuẩn khi bài toán khớp đúng capability mà AWS đã managed sẵn.');
+    parts.push('<strong>Dịch vụ cần nhớ:</strong> ' + matchedService.name);
   }
-  matchedConcepts.forEach(({ concept }) => {
+  matchedConcepts.slice(0, 2).forEach(({ concept }) => {
     parts.push('<strong>' + concept.title + ':</strong> ' + concept.detail.split('\n')[0]);
   });
   if (!parts.length) {
-    parts.push('Trong AIF-C01, hãy luôn đọc kỹ từ khóa như cost-effective, least effort, no-code, explainability, bias, guardrails, privacy, real-time. Những từ này thường quyết định đáp án đúng hơn là các chi tiết phụ.');
+    parts.push('<strong>Ghi nhớ:</strong> keyword của đề quyết định đáp án (least effort, cost-effective, no-code, security, explainability).');
   }
-  return parts.join('<br><br>');
+  return '<ul style="margin:.2rem 0 .2rem 1rem;padding:0;line-height:1.6;">' + parts.map(p => '<li>' + p + '</li>').join('') + '</ul>';
 }
 
 function buildExamTips(lowerQ, lowerA, matchedService) {
@@ -1702,20 +1707,15 @@ function buildExamTips(lowerQ, lowerA, matchedService) {
   if (/knowledge base|\brag\b|document|manual|company data/i.test(lowerQ + ' ' + lowerA)) tips.push('Nếu bài toán là hỏi đáp trên tài liệu nội bộ hoặc dữ liệu doanh nghiệp cập nhật thường xuyên, RAG/Knowledge Base thường đúng hơn fine-tuning.');
   if (/temperature|top.p|deterministic|creative/i.test(lowerQ + ' ' + lowerA)) tips.push('Temperature thấp cho output ổn định và xác định hơn; temperature cao cho output sáng tạo hơn. Đây là bẫy rất hay gặp trong câu hỏi LLM parameters.');
   if (!tips.length && matchedService) tips.push('Một mẹo chung của AIF-C01 là chọn dịch vụ đúng với capability chuyên biệt của nó, không chọn giải pháp phức tạp hơn chỉ vì nghe có vẻ mạnh hơn.');
-  return tips.join('<br><br>');
+  return tips.length ? tips[0] : '';
 }
 
 function buildConclusion(lowerQ, correctText, matchedService, requirements) {
-  const pieces = [];
-  pieces.push('Tóm lại, đáp án <strong>' + escHtml(correctText) + '</strong> đúng vì nó là lựa chọn phù hợp nhất với yêu cầu cốt lõi của đề bài.');
+  const reqText = requirements.length ? (' (keyword: ' + requirements.slice(0, 3).join(', ') + ')') : '';
   if (matchedService) {
-    pieces.push('Nó tận dụng đúng năng lực của <strong>' + matchedService.name + '</strong> thay vì dùng một phương án chung chung hoặc tốn công hơn cần thiết.');
+    return 'Kết luận: chọn <strong>' + escHtml(correctText) + '</strong> vì khớp đúng yêu cầu đề' + reqText + ' và đúng use case của <strong>' + matchedService.name + '</strong>.';
   }
-  if (requirements.length) {
-    pieces.push('Quan trọng hơn, nó thỏa được các tiêu chí ra quyết định của đề: ' + requirements.join(', ') + '.');
-  }
-  pieces.push('Đây chính là kiểu tư duy mà AWS Certified AI Practitioner kiểm tra: hiểu bài toán, hiểu capability AWS, và chọn phương án phù hợp nhất về kỹ thuật, chi phí, vận hành và governance.');
-  return pieces.join(' ');
+  return 'Kết luận: chọn <strong>' + escHtml(correctText) + '</strong> vì khớp đúng yêu cầu đề' + reqText + '.';
 }
 
 function formatConceptDetail(detail) {
