@@ -553,6 +553,21 @@ let timerInterval = null;
 let examStartTime = null;
 let examRunning = false;
 
+function isQuestionComplete(q) {
+  if (!q || !q.question || !q.question.trim()) return false;
+  if (!q.options || typeof q.options !== 'object') return false;
+  const keys = ['A', 'B', 'C', 'D'];
+  for (const k of keys) {
+    if (!q.options[k] || !String(q.options[k]).trim()) return false;
+  }
+  if (!q.answer || !keys.includes(String(q.answer).trim())) return false;
+  if (!q.options[q.answer] || !String(q.options[q.answer]).trim()) return false;
+  return true;
+}
+
+const VALID_QUESTIONS = ALL_QUESTIONS.filter(isQuestionComplete);
+const INVALID_QUESTION_IDS = ALL_QUESTIONS.filter(q => !isQuestionComplete(q)).map(q => q.id);
+
 // Save/load best score
 function getBest() { try { return parseFloat(localStorage.getItem('aif_best') || '0'); } catch(e){return 0;} }
 function setBest(v){ try { localStorage.setItem('aif_best', v); } catch(e){} }
@@ -567,14 +582,19 @@ function shuffle(arr) {
 }
 
 function startExam() {
-  const count  = Math.min(335, Math.max(1, parseInt(document.getElementById('cfg-count').value) || 30));
+  const maxCount = VALID_QUESTIONS.length;
+  const count  = Math.min(maxCount, Math.max(1, parseInt(document.getElementById('cfg-count').value) || 30));
   mode         = document.getElementById('cfg-mode').value;
   const order  = document.getElementById('cfg-order').value;
   const timeM  = parseInt(document.getElementById('cfg-time').value) || 0;
 
-  let pool = [...ALL_QUESTIONS];
+  let pool = [...VALID_QUESTIONS];
   if (order === 'random') pool = shuffle(pool);
   questions = pool.slice(0, count);
+
+  if (INVALID_QUESTION_IDS.length > 0) {
+    toast('Da bo qua ' + INVALID_QUESTION_IDS.length + ' cau bi thieu dap an/option trong du lieu goc.');
+  }
 
   answers  = {};
   revealed = {};
