@@ -421,8 +421,8 @@
       <div class="config-group">
         <label>Thứ tự câu hỏi</label>
         <select id="cfg-order">
-          <option value="random">Ngẫu nhiên</option>
-          <option value="sequential">Theo thứ tự</option>
+            <option value="random">Ngẫu nhiên</option>
+            <option value="sequential" selected>Theo thứ tự</option>
         </select>
       </div>
       <div class="config-group">
@@ -582,17 +582,20 @@ function shuffle(arr) {
 }
 
 function startExam() {
-  const maxCount = VALID_QUESTIONS.length;
+  const maxCount = ALL_QUESTIONS.length;
   const count  = Math.min(maxCount, Math.max(1, parseInt(document.getElementById('cfg-count').value) || 30));
   mode         = document.getElementById('cfg-mode').value;
   const order  = document.getElementById('cfg-order').value;
   const timeM  = parseInt(document.getElementById('cfg-time').value) || 0;
 
-  let pool = [...VALID_QUESTIONS];
+  const useFullQuestionBank = count > VALID_QUESTIONS.length;
+  let pool = useFullQuestionBank ? [...ALL_QUESTIONS] : [...VALID_QUESTIONS];
   if (order === 'random') pool = shuffle(pool);
   questions = pool.slice(0, count);
 
-  if (INVALID_QUESTION_IDS.length > 0) {
+  if (useFullQuestionBank && INVALID_QUESTION_IDS.length > 0) {
+    showToast('Dang dung du 335 cau theo yeu cau. Mot so cau trong du lieu goc co the thieu dap an/option.');
+  } else if (INVALID_QUESTION_IDS.length > 0) {
     showToast('Da bo qua ' + INVALID_QUESTION_IDS.length + ' cau bi thieu dap an/option trong du lieu goc.');
   }
 
