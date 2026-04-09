@@ -1042,11 +1042,9 @@ function explainAnswer() {
   html += analysis.questionAnalysis;
   html += '</div>';
 
-  // 2) Correct answer — detailed
-  html += '<div class="why-correct">';
-  html += '<strong>✅ Đáp án đúng: ' + correctLetter + '. ' + escHtml(correctText) + '</strong><br><br>';
-  html += analysis.correctExplanation;
-  html += '</div>';
+  // 2) Option-by-option explanation (A/B/C/D)
+  html += '<div style="margin-top:.2rem;font-size:.9rem;font-weight:700;color:#7c2d12;">🧠 Đánh giá từng phương án</div>';
+  html += buildOptionByOptionExplanation(q);
 
   // 3) Key concept / knowledge
   if (analysis.keyConcept) {
@@ -1055,7 +1053,7 @@ function explainAnswer() {
     html += '</div>';
   }
 
-  // 4) Exam tips
+  // 4) Exam tip (single most useful)
   if (analysis.examTips) {
     html += '<div style="margin-top:.5rem;padding:.75rem 1rem;background:#fef3c7;border-radius:8px;border-left:3px solid #f59e0b;font-size:.88rem;line-height:1.6;">';
     html += '<strong>💡 Mẹo thi AIF-C01:</strong><br>' + analysis.examTips;
@@ -1071,6 +1069,83 @@ function explainAnswer() {
 
   explainCache[q.id] = html;
   content.innerHTML = html;
+}
+
+function buildOptionByOptionExplanation(q) {
+  const lowerQ = q.question.toLowerCase();
+  let html = '';
+
+  Object.entries(q.options).forEach(([letter, text]) => {
+    const isCorrect = letter === q.answer;
+    const reasons = getOptionReasons(q, letter, text, isCorrect, lowerQ);
+    const cls = isCorrect ? 'why-correct' : 'why-wrong';
+
+    html += '<div class="' + cls + '">';
+    html += '<strong>' + letter + '. ' + escHtml(text) + '</strong><br>';
+    reasons.forEach(r => {
+      html += '→ ' + escHtml(r) + '<br>';
+    });
+    html += '</div>';
+  });
+
+  return html;
+}
+
+function getOptionReasons(q, letter, text, isCorrect, lowerQ) {
+  const lt = (text || '').toLowerCase();
+  const reasons = [];
+  const needsDocs = /document|manual|policy|pdf|knowledge base|bank/.test(lowerQ);
+
+  if (isCorrect) {
+    if (/directional stimulus|context|add.*context|inject.*context/.test(lt)) {
+      reasons.push('them context/thong tin dinh huong vao prompt de model tra loi dung huong');
+    } else if (/rag|knowledge base|retriev/.test(lt)) {
+      reasons.push('truy xuat tai lieu lien quan truoc khi model sinh cau tra loi');
+    } else if (/prompt/.test(lt)) {
+      reasons.push('khop dung yeu cau dieu huong output bang prompt engineering');
+    } else {
+      reasons.push('khop keyword quyet dinh va dung huong giai bai toan trong de');
+    }
+
+    if (needsDocs) {
+      reasons.push('phu hop vi bai toan can dua tren tai lieu/documents lam context');
+    }
+
+    if (/least.*effort|minimum effort/.test(lowerQ)) {
+      reasons.push('dung tinh than least effort: khong can train/fine-tune khi chua can thiet');
+    }
+
+    return reasons.slice(0, 2);
+  }
+
+  if (/complexity|chain.of.thought|least.to.most/.test(lt)) {
+    reasons.push('chia nho bai toan de suy luan, nhung khong bo sung tri thuc tu tai lieu');
+  }
+  if (/zero.shot/.test(lt)) {
+    reasons.push('chi hoi truc tiep, khong co vi du va context bo sung');
+  }
+  if (/few.shot/.test(lt)) {
+    reasons.push('dua vi du q&a de hoc format, nhung khong thay the du lieu tai lieu thuc te');
+  }
+  if (/temperature|top.p|max token/.test(lt)) {
+    reasons.push('chi la tham so sinh text, khong giai quyet bai toan context/documents');
+  }
+  if (/fine.tun|train|pre.train/.test(lt)) {
+    reasons.push('ton effort/chi phi cao hon yeu cau cua bai toan prompt-level');
+  }
+
+  if (needsDocs && !/(document|context|knowledge|rag|directional|stimulus)/.test(lt)) {
+    reasons.push('khong dua noi dung tai lieu vao prompt theo yeu cau de');
+  }
+
+  if (!reasons.length) {
+    reasons.push('khong khop keyword chot dap an cua de bai');
+  }
+
+  // remove duplicates while keeping order
+  const uniq = [];
+  reasons.forEach(r => { if (!uniq.includes(r)) uniq.push(r); });
+  return uniq.slice(0, 2);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
