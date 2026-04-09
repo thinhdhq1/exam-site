@@ -1073,79 +1073,300 @@ function explainAnswer() {
 
 function buildOptionByOptionExplanation(q) {
   const lowerQ = q.question.toLowerCase();
+  const requirements = detectRequirements(lowerQ);
   let html = '';
 
   Object.entries(q.options).forEach(([letter, text]) => {
     const isCorrect = letter === q.answer;
-    const reasons = getOptionReasons(q, letter, text, isCorrect, lowerQ);
     const cls = isCorrect ? 'why-correct' : 'why-wrong';
+    const icon = isCorrect ? '✅' : '❌';
+    const lines = getDetailedOptionExplanation(q, letter, text, isCorrect, lowerQ, requirements);
 
-    html += '<div class="' + cls + '">';
-    html += '<strong>' + letter + '. ' + escHtml(text) + '</strong><br>';
-    reasons.forEach(r => {
-      html += '→ ' + escHtml(r) + '<br>';
-    });
+    html += '<div class="' + cls + '" style="margin-bottom:.5rem;">';
+    html += '<strong>' + icon + ' ' + letter + '. ' + escHtml(text) + '</strong>';
+    if (lines.length) {
+      html += '<div style="margin-top:.35rem;margin-left:.25rem;font-size:.87rem;line-height:1.65;">';
+      lines.forEach(line => { html += '<div style="margin-bottom:.15rem;">▶ ' + line + '</div>'; });
+      html += '</div>';
+    }
     html += '</div>';
   });
 
   return html;
 }
 
-function getOptionReasons(q, letter, text, isCorrect, lowerQ) {
+function getDetailedOptionExplanation(q, letter, text, isCorrect, lowerQ, requirements) {
   const lt = (text || '').toLowerCase();
-  const reasons = [];
-  const needsDocs = /document|manual|policy|pdf|knowledge base|bank/.test(lowerQ);
+  const lines = [];
+
+  // ── Identify the KB entry this option refers to ──
+  let kbItem = null;
+  for (const [key, svc] of Object.entries(KB.services)) {
+    if (lt.includes(key)) { kbItem = svc; break; }
+  }
+  if (!kbItem) {
+    for (const [key, concept] of Object.entries(KB.concepts)) {
+      if (lt.includes(key)) { kbItem = concept; break; }
+    }
+  }
 
   if (isCorrect) {
-    if (/directional stimulus|context|add.*context|inject.*context/.test(lt)) {
-      reasons.push('them context/thong tin dinh huong vao prompt de model tra loi dung huong');
-    } else if (/rag|knowledge base|retriev/.test(lt)) {
-      reasons.push('truy xuat tai lieu lien quan truoc khi model sinh cau tra loi');
-    } else if (/prompt/.test(lt)) {
-      reasons.push('khop dung yeu cau dieu huong output bang prompt engineering');
-    } else {
-      reasons.push('khop keyword quyet dinh va dung huong giai bai toan trong de');
-    }
-
-    if (needsDocs) {
-      reasons.push('phu hop vi bai toan can dua tren tai lieu/documents lam context');
-    }
-
-    if (/least.*effort|minimum effort/.test(lowerQ)) {
-      reasons.push('dung tinh than least effort: khong can train/fine-tune khi chua can thiet');
-    }
-
-    return reasons.slice(0, 2);
+    // Line 1: What this option IS
+    const whatItIs = buildWhatItIs(lt, text, kbItem);
+    if (whatItIs) lines.push(whatItIs);
+    // Line 2: Why it's correct for THIS question
+    const why = buildCorrectWhyForQuestion(lowerQ, lt, requirements, kbItem);
+    if (why) lines.push('<span style="color:#065f46;font-weight:600;">✓ ' + why + '</span>');
+    if (!lines.length) lines.push('Đáp án này giải quyết trực tiếp yêu cầu trọng tâm của câu hỏi');
+  } else {
+    // Line 1: What this option actually does
+    const whatItIs = buildWhatItIs(lt, text, kbItem);
+    if (whatItIs) lines.push(whatItIs);
+    // Line 2: Why it's wrong for THIS question
+    const why = buildWrongWhyForQuestion(lowerQ, lt, requirements, kbItem);
+    if (why) lines.push('<span style="color:#991b1b;font-weight:600;">✗ ' + why + '</span>');
+    if (!lines.length) lines.push('Không đáp ứng yêu cầu trọng tâm của câu hỏi này');
   }
 
-  if (/complexity|chain.of.thought|least.to.most/.test(lt)) {
-    reasons.push('chia nho bai toan de suy luan, nhung khong bo sung tri thuc tu tai lieu');
+  return lines.slice(0, 2);
+}
+
+function buildWhatItIs(lt, text, kbItem) {
+  if (kbItem) {
+    const desc = (kbItem.desc || kbItem.detail || '').split(/\.\s+|\n/)[0].replace(/<[^>]+>/g, '');
+    const name = kbItem.name || kbItem.title || '';
+    return '<strong>' + escHtml(name) + '</strong> — ' + escHtml(desc);
   }
+  // Fallback patterns
+  if (/partial depend|pdp/.test(lt)) return '<strong>Partial Dependence Plots (PDPs)</strong> — Biểu đồ thể hiện tác động của từng feature lên output model, công cụ giải thích dự đoán cho stakeholders';
+  if (/decision tree/.test(lt)) return '<strong>Decision Tree</strong> — Model dạng cây quyết định với các rule rõ ràng, có thể trace từng nhánh logic';
+  if (/neural network|deep learning/.test(lt)) return '<strong>Neural Network</strong> — Mạng neural nhiều lớp, học các patterns phức tạp nhưng là black-box model';
+  if (/linear regression/.test(lt)) return '<strong>Linear Regression</strong> — Dự đoán giá trị liên tục dựa trên linear relationship giữa features';
+  if (/logistic regression/.test(lt)) return '<strong>Logistic Regression</strong> — Phân loại binary/multiclass, interpretable qua coefficients';
+  if (/random forest/.test(lt)) return '<strong>Random Forest</strong> — Ensemble của nhiều decision trees, robust và chính xác cao';
+  if (/k-means|clustering/.test(lt)) return '<strong>K-means Clustering</strong> — Phân nhóm data không có labels thành K clusters';
+  if (/recommendation/.test(lt)) return '<strong>Recommendation Engine</strong> — Gợi ý sản phẩm/nội dung dựa trên user behavior và preferences';
+  if (/translation/.test(lt)) return '<strong>Translation System</strong> — Chuyển đổi nội dung giữa các ngôn ngữ';
+  if (/named entity|ner/.test(lt)) return '<strong>Named Entity Recognition (NER)</strong> — Nhận diện và phân loại entities (tên người, tổ chức, địa điểm) trong text';
+  if (/summariz|chatbot/.test(lt)) return '<strong>Summarization Chatbot</strong> — Dùng LLM để đọc hiểu tài liệu dài và tóm tắt/trích xuất thông tin chính';
+  if (/code.*train|model.*train/.test(lt)) return '<strong>Training Code</strong> — Code mô tả cách model được huấn luyện, là implementation detail';
+  if (/sample.*data|training.*data/.test(lt)) return '<strong>Training Data Samples</strong> — Dữ liệu dùng để train model, mô tả đầu vào';
+  if (/convergence/.test(lt)) return '<strong>Model Convergence Tables</strong> — Bảng theo dõi training stability, dành cho ML engineers';
+  if (/model.*card/.test(lt)) return '<strong>Model Cards</strong> — Tài liệu có cấu trúc mô tả model: intended use, performance, limitations, bias';
+  if (/shap/.test(lt)) return '<strong>SHAP Values</strong> — Tính đóng góp của từng feature vào từng prediction cụ thể (dựa trên game theory)';
+  if (/directional stimulus/.test(lt)) return '<strong>Directional Stimulus Prompting</strong> — Thêm context/thông tin định hướng vào prompt để hướng dẫn model trả lời theo hướng mong muốn';
+  if (/chain.of.thought|cot/.test(lt)) return '<strong>Chain-of-Thought Prompting</strong> — Yêu cầu model suy luận từng bước (step-by-step) trước khi đưa ra đáp án cuối';
+  if (/few.shot/.test(lt)) return '<strong>Few-Shot Prompting</strong> — Cung cấp vài examples (ví dụ) trong prompt để model học pattern/format output';
+  if (/zero.shot/.test(lt)) return '<strong>Zero-Shot Prompting</strong> — Đưa task thẳng cho model không có examples, dựa vào pre-trained knowledge';
+  if (/system prompt/.test(lt)) return '<strong>System Prompt</strong> — Prompt đặt role/context cho model ("You are an expert in..."), ảnh hưởng toàn bộ cuộc trò chuyện';
+  if (/temperature/.test(lt)) return '<strong>Temperature</strong> — Tham số kiểm soát độ ngẫu nhiên của output: thấp=xác định, cao=sáng tạo';
+  if (/top.p/.test(lt)) return '<strong>Top-P (Nucleus Sampling)</strong> — Tham số chọn tokens từ nhóm có cumulative probability ≥ P';
+  if (/max.token/.test(lt)) return '<strong>Max Tokens</strong> — Giới hạn số tokens tối đa trong response, ảnh hưởng độ dài output và chi phí';
+  if (/instruction.*tun|instruction.*fine/.test(lt)) return '<strong>Instruction Fine-Tuning</strong> — Train thêm model trên labeled prompt-completion pairs để model hiểu instructions tốt hơn';
+  if (/fine.tun/.test(lt)) return '<strong>Fine-Tuning</strong> — Train thêm pre-trained model với domain-specific data để adapt cho use case cụ thể';
+  if (/continue.*pretrain|continual.*pretrain/.test(lt)) return '<strong>Continued Pre-Training</strong> — Tiếp tục train foundation model trên domain data không có labels để bổ sung kiến thức';
+  if (/rlhf|reinforcement.*human/.test(lt)) return '<strong>RLHF</strong> — Fine-tune LLM dựa trên human preferences ratings, giúp model aligned với human values';
+  if (/guardrail/.test(lt)) return '<strong>Bedrock Guardrails</strong> — Bộ lọc kiểm soát input/output FM: chặn nội dung toxic, PII, topics không phù hợp';
+  if (/spot.*instance/.test(lt)) return '<strong>Spot Instances</strong> — EC2 capacity dư ra với giá giảm đến 90%, phù hợp workload có thể interrupt';
+  if (/on.demand/.test(lt)) return '<strong>On-Demand Instances</strong> — Trả tiền theo giờ/giây, không cần commitment';
+  if (/reserved.*instance/.test(lt)) return '<strong>Reserved Instances</strong> — Cam kết 1-3 năm đổi lại giảm giá đến 72% so với On-Demand';
+  if (/vpc|private.*cloud/.test(lt)) return '<strong>VPC (Virtual Private Cloud)</strong> — Mạng ảo riêng biệt trong AWS, kiểm soát network access hoàn toàn';
+  if (/iam/.test(lt)) return '<strong>IAM</strong> — Quản lý identity và access control: users, roles, policies, least privilege principle';
+  if (/kms/.test(lt)) return '<strong>AWS KMS</strong> — Key Management Service: quản lý encryption keys cho data at rest và in transit';
+  if (/encryption|encrypt/.test(lt)) return '<strong>Encryption</strong> — Mã hóa data để bảo vệ khỏi unauthorized access';
+  if (/model monitor/.test(lt)) return '<strong>SageMaker Model Monitor</strong> — Giám sát model trong production, phát hiện data drift và quality degradation';
+  if (/clarify/.test(lt)) return '<strong>SageMaker Clarify</strong> — Phát hiện bias trong data/model, cung cấp SHAP-based explainability';
+  if (/data wrangler/.test(lt)) return '<strong>SageMaker Data Wrangler</strong> — Công cụ data preparation và feature engineering trong SageMaker Studio';
+  if (/autopilot/.test(lt)) return '<strong>SageMaker Autopilot</strong> — AutoML service tự động thử nhiều thuật toán và chọn model tốt nhất cho tabular data';
+  if (/canvas/.test(lt)) return '<strong>SageMaker Canvas</strong> — No-code ML tool cho business users, giao diện visual point-and-click';
+  if (/jumpstart/.test(lt)) return '<strong>SageMaker JumpStart</strong> — Hub cung cấp pre-trained models và solutions sẵn có để deploy nhanh';
+  if (/bedrock/.test(lt)) return '<strong>Amazon Bedrock</strong> — Managed service cung cấp foundation models (Claude, Titan, Llama...) qua unified API';
+  if (/rag|retrieval.*augment/.test(lt)) return '<strong>RAG (Retrieval Augmented Generation)</strong> — Kỹ thuật truy xuất tài liệu liên quan rồi bổ sung vào prompt trước khi model sinh câu trả lời';
+  if (/knowledge base/.test(lt)) return '<strong>Amazon Bedrock Knowledge Bases</strong> — Kết nối FM với data sources để thực hiện RAG tự động: chunk, embed, store, retrieve';
+  if (/rekognition/.test(lt)) return '<strong>Amazon Rekognition</strong> — Computer vision service: detect objects, faces, text trong ảnh/video';
+  if (/comprehend/.test(lt)) return '<strong>Amazon Comprehend</strong> — NLP service: sentiment analysis, entity recognition, topic modeling, PII detection';
+  if (/kendra/.test(lt)) return '<strong>Amazon Kendra</strong> — Intelligent enterprise search với NLU, tìm kiếm chính xác hơn keyword search';
+  if (/lex/.test(lt)) return '<strong>Amazon Lex</strong> — Build chatbots/voice bots với fixed intents và dialog management';
+  if (/textract/.test(lt)) return '<strong>Amazon Textract</strong> — Extract text, tables, forms từ scanned documents và PDFs bằng ML-powered OCR';
+  if (/transcribe/.test(lt)) return '<strong>Amazon Transcribe</strong> — Automatic Speech Recognition: chuyển audio/speech thành text';
+  if (/polly/.test(lt)) return '<strong>Amazon Polly</strong> — Text-to-Speech: chuyển text thành giọng nói tự nhiên';
+  if (/translate/.test(lt)) return '<strong>Amazon Translate</strong> — Neural machine translation đa ngôn ngữ';
+  if (/a2i|augmented ai|human.*loop/.test(lt)) return '<strong>Amazon A2I (Augmented AI)</strong> — Human review workflow khi model confidence thấp, human-in-the-loop validation';
+  if (/personalize/.test(lt)) return '<strong>Amazon Personalize</strong> — Real-time recommendation service dùng ML';
+  if (/forecast/.test(lt)) return '<strong>Amazon Forecast</strong> — Time-series forecasting dùng ML, tốt hơn statistical methods truyền thống';
+  if (/macie/.test(lt)) return '<strong>Amazon Macie</strong> — Phát hiện PII và sensitive data trong S3 bằng ML';
+  return escHtml(text);
+}
+
+function buildCorrectWhyForQuestion(lowerQ, lt, requirements, kbItem) {
+  if (requirements.includes('khả năng giải thích')) {
+    if (/partial depend|pdp/.test(lt)) return 'Câu hỏi yêu cầu explainability cho stakeholders — PDP thể hiện trực quan TẠI SAO model predict như vậy, không chỉ accuracy số';
+    if (/shap/.test(lt)) return 'SHAP cung cấp feature attribution cho từng prediction — đúng tool cho individual explainability';
+    if (/model.card/.test(lt)) return 'Model Card cung cấp tài liệu transparency có cấu trúc về model cho stakeholders non-technical';
+    if (/decision.tree/.test(lt)) return 'Decision tree interpretable-by-design: có thể trace từng rule/node quyết định, không cần thêm explanation tool';
+    if (/clarify/.test(lt)) return 'SageMaker Clarify tạo explainability reports với SHAP values — đáp ứng đúng transparency/explainability requirement';
+    return 'Đây là công cụ/kỹ thuật phù hợp nhất cho yêu cầu explainability/transparency';
+  }
+  if (requirements.includes('không cần viết code')) {
+    if (/canvas/.test(lt)) return 'SageMaker Canvas: giao diện kéo-thả no-code cho business analysts — không cần viết một dòng code nào';
+    return 'Đây là giải pháp no-code phù hợp cho người dùng không có kỹ năng lập trình';
+  }
+  if (requirements.includes('ít công sức triển khai')) {
+    if (/system prompt|prompt|instruction/.test(lt) && !/fine.tun|train/.test(lt)) return 'Chỉ cần chỉnh prompt — zero retraining, zero infrastructure change, đúng tinh thần "least effort"';
+    if (/rag|knowledge base/.test(lt)) return 'RAG bổ sung kiến thức domain không cần fine-tune model — triển khai nhanh hơn fine-tuning pipeline rất nhiều';
+    if (/managed|serverless|bedrock/.test(lt)) return 'Managed service giảm tối đa operational overhead — không phải quản lý servers, training, deployment pipeline';
+    return 'Đây là lựa chọn ít effort nhất: không cần modify architecture hay retrain model';
+  }
+  if (requirements.includes('tối ưu chi phí')) {
+    if (/prompt/.test(lt) && !/fine.tun/.test(lt)) return 'Không cần train/fine-tune → tiết kiệm toàn bộ compute cost, chỉ trả inference cost khi dùng';
+    if (/rag|knowledge base/.test(lt)) return 'RAG dùng model sẵn có, chỉ cần lưu trữ documents — rẻ hơn fine-tuning nhiều lần về compute và MLOps';
+    if (/spot/.test(lt)) return 'Spot Instances giảm training cost lên đến 90% so với On-Demand — tối ưu chi phí training';
+    if (/serverless/.test(lt)) return 'Serverless: chỉ trả tiền khi dùng, không có idle cost — phù hợp workload không liên tục';
+    return 'Đây là lựa chọn cost-effective nhất trong bối cảnh câu hỏi';
+  }
+  if (requirements.includes('bảo mật và quyền truy cập')) {
+    if (/guardrail/.test(lt)) return 'Guardrails thiết lập content policy: chặn PII, toxic content, topic không phù hợp — đúng với governance/security';
+    if (/iam/.test(lt)) return 'IAM least-privilege principle: chỉ cấp đúng quyền cần thiết — security best practice của AWS';
+    if (/kms|encrypt/.test(lt)) return 'Encryption với KMS bảo vệ data at rest và in transit khỏi unauthorized access';
+    if (/vpc|private/.test(lt)) return 'VPC endpoint giữ traffic trong AWS network, không đi qua public internet';
+    return 'Đây là giải pháp bảo mật phù hợp nhất cho yêu cầu của câu hỏi';
+  }
+  if (requirements.includes('giảm hallucination')) {
+    if (/rag|knowledge base/.test(lt)) return 'RAG grounding model vào tài liệu thực tế (không "sáng tác") — kỹ thuật giảm hallucination hiệu quả nhất cho GenAI';
+    if (/guardrail/.test(lt)) return 'Guardrails có thể thiết lập "grounding check" verify output dựa trên source documents, không phải hallucination';
+    if (/temperature/.test(lt)) return 'Temperature thấp (≈0) giảm randomness → model bám sát factual patterns, ít "sáng tác" hơn';
+    return 'Phương pháp này hiệu quả nhất để giảm hallucination trong use case này';
+  }
+  if (requirements.includes('kiểm soát bias')) {
+    if (/clarify/.test(lt)) return 'SageMaker Clarify detect bias pre-training (data) và post-training (model) với fairness metrics đầy đủ';
+    return 'Đây là cách đúng để phát hiện và giảm bias theo yêu cầu';
+  }
+  if (requirements.includes('giám sát model')) {
+    if (/model monitor/.test(lt)) return 'Model Monitor phát hiện tự động data drift và model quality degradation trong production, trigger alert';
+    return 'Giải pháp monitoring phù hợp nhất cho yêu cầu tracking model health';
+  }
+  if (requirements.includes('đo lường chất lượng')) {
+    if (/bleu/.test(lt)) return 'BLEU đánh giá translation quality qua n-gram precision — standard metric cho machine translation';
+    if (/rouge/.test(lt)) return 'ROUGE đánh giá summarization quality qua recall — standard metric cho text summarization';
+    if (/f1|f-1/.test(lt)) return 'F1 là harmonic mean của Precision và Recall — phù hợp khi cần balance cả hai, đặc biệt imbalanced data';
+    if (/rmse/.test(lt)) return 'RMSE đo sai số regression model — cùng đơn vị với target variable, dễ interpret';
+    if (/auc|roc/.test(lt)) return 'AUC-ROC đánh giá phân biệt positive/negative — đặc biệt tốt với imbalanced classes';
+    return 'Metric này phù hợp nhất để đo lường chất lượng model trong bối cảnh câu hỏi';
+  }
+  if (/document|manual|policy|pdf|knowledge base/.test(lowerQ)) {
+    if (/rag|knowledge base|retriev/.test(lt)) return 'Bài toán cần model trả lời dựa trên tài liệu nội bộ → RAG truy xuất đúng documents rồi inject vào context';
+    if (/bedrock knowledge/.test(lt)) return 'Bedrock Knowledge Bases tự động hóa toàn bộ RAG pipeline: ingest → chunk → embed → store → retrieve';
+  }
+  if (/summariz|key point|extract/.test(lowerQ)) {
+    if (/summariz/.test(lt)) return 'Bài toán đọc và rút ra key points từ documents — đúng với capability của summarization LLM';
+  }
+  if (/classif/.test(lowerQ) && /decision tree/.test(lt)) return 'Decision tree là interpretable classifier — vừa phân loại vừa có thể explain inner mechanism rõ ràng';
+  if (kbItem && kbItem.useCase) return 'Use case phù hợp: ' + escHtml(kbItem.useCase);
+  return '';
+}
+
+function buildWrongWhyForQuestion(lowerQ, lt, requirements, kbItem) {
+  // Inference parameters
+  if (/temperature/.test(lt) && !requirements.includes('kiểm soát output') && !/randomness|creative|diverse/.test(lowerQ)) {
+    return 'Temperature kiểm soát độ ngẫu nhiên của output, không ảnh hưởng đến knowledge, accuracy hay explainability';
+  }
+  if (/\btop.p\b|\btop.k\b/.test(lt) && !/generation|diverse/.test(lowerQ)) {
+    return 'Top-P/Top-K là sampling parameters — không giải quyết vấn đề về knowledge hay model performance';
+  }
+  if (/max.token/.test(lt) && !/length|long|short/.test(lowerQ)) {
+    return 'Max tokens chỉ giới hạn độ dài response, không cải thiện chất lượng, accuracy hay giải quyết vấn đề knowledge';
+  }
+  // Fine-tuning
+  if (/fine.tun|instruction.tun/.test(lt)) {
+    if (requirements.includes('ít công sức triển khai')) return 'Fine-tuning vi phạm yêu cầu "least effort": cần labeled data, training job, deploy pipeline, monitor — quá phức tạp';
+    if (requirements.includes('tối ưu chi phí')) return 'Fine-tuning tốn kém: compute training, storage, ongoing MLOps — vi phạm yêu cầu cost-effective khi RAG/prompt đã đủ';
+    if (/document|knowledge base/.test(lowerQ)) return 'Fine-tuning làm model "nhớ" style từ training data nhưng KHÔNG update real-time knowledge — RAG tốt hơn cho document QA';
+    return 'Fine-tuning phức tạp hơn cần thiết — alternatives ít effort hơn đã đủ hiệu quả cho bài toán này';
+  }
+  // Zero-shot
   if (/zero.shot/.test(lt)) {
-    reasons.push('chi hoi truc tiep, khong co vi du va context bo sung');
+    if (/document|knowledge base/.test(lowerQ)) return 'Zero-shot chỉ dùng pre-trained knowledge, không có mechanism inject tài liệu domain-specific vào context';
+    if (requirements.includes('giảm hallucination')) return 'Zero-shot hoàn toàn dựa vào pre-trained memory → dễ hallucinate khi gặp thông tin mới/specific';
+    return 'Zero-shot phù hợp task đơn giản — câu hỏi yêu cầu nhiều hơn default behavior của model';
   }
+  // Few-shot
   if (/few.shot/.test(lt)) {
-    reasons.push('dua vi du q&a de hoc format, nhung khong thay the du lieu tai lieu thuc te');
+    if (/document|knowledge base/.test(lowerQ)) return 'Few-shot dạy model format output qua examples, nhưng không thay thế được việc inject actual documents làm context';
+    if (requirements.includes('giảm hallucination')) return 'Few-shot chỉ teach format/pattern từ examples, không grounding model vào tài liệu factual';
+    return 'Few-shot học format output từ examples, không giải quyết vấn đề knowledge hay accuracy trong bài toán này';
   }
-  if (/temperature|top.p|max token/.test(lt)) {
-    reasons.push('chi la tham so sinh text, khong giai quyet bai toan context/documents');
+  // Chain-of-thought
+  if (/chain.of.thought|complexity|least.to.most/.test(lt)) {
+    if (/document|knowledge base/.test(lowerQ)) return 'Chain-of-thought tốt cho reasoning step-by-step, nhưng không bổ sung external knowledge từ tài liệu';
+    return 'CoT giúp model suy luận phức tạp hơn, nhưng không phải giải pháp cho yêu cầu cụ thể này';
   }
-  if (/fine.tun|train|pre.train/.test(lt)) {
-    reasons.push('ton effort/chi phi cao hon yeu cau cua bai toan prompt-level');
+  // Neural network for explainability
+  if (/neural network|deep learning/.test(lt) && requirements.includes('khả năng giải thích')) {
+    return 'Neural networks là black-box models — inner mechanism rất khó giải thích, ngược lại với yêu cầu transparency';
   }
-
-  if (needsDocs && !/(document|context|knowledge|rag|directional|stimulus)/.test(lt)) {
-    reasons.push('khong dua noi dung tai lieu vao prompt theo yeu cau de');
+  // Canvas when technical context
+  if (/canvas/.test(lt) && !requirements.includes('không cần viết code')) {
+    return 'Canvas là no-code tool cho business users — câu hỏi này cần giải pháp cho data scientists/ML engineers có technical background';
   }
-
-  if (!reasons.length) {
-    reasons.push('khong khop keyword chot dap an cua de bai');
+  // Data Wrangler
+  if (/data.wrangler/.test(lt) && !/data.prep|feature.engineer|transform/.test(lowerQ)) {
+    return 'Data Wrangler chỉ làm data preparation/feature engineering — không build, train hay deploy model';
   }
-
-  // remove duplicates while keeping order
-  const uniq = [];
-  reasons.forEach(r => { if (!uniq.includes(r)) uniq.push(r); });
-  return uniq.slice(0, 2);
+  // Autopilot
+  if (/autopilot/.test(lt) && !/tabular|automl|csv/.test(lowerQ)) {
+    return 'SageMaker Autopilot chuyên cho tabular data AutoML — không phù hợp bài toán text/generative AI/image';
+  }
+  // Rekognition
+  if (/rekognition/.test(lt) && !/image|video|face|photo|visual/.test(lowerQ)) {
+    return 'Rekognition là computer vision service (image/video) — bài toán này liên quan text/NLP, không phải visual data';
+  }
+  // Comprehend
+  if (/comprehend/.test(lt) && /generat|foundation|llm|bedrock/.test(lowerQ)) {
+    return 'Comprehend là NLP service cho specific pre-built tasks — không phải foundation model có khả năng generative AI';
+  }
+  // Kendra
+  if (/kendra/.test(lt) && !/search|enterprise.search/.test(lowerQ)) {
+    return 'Kendra là enterprise search engine trả về search results, không phải conversational AI hay generative response';
+  }
+  // Lex
+  if (/\blex\b/.test(lt) && !/chatbot|conversational|dialog/.test(lowerQ)) {
+    return 'Amazon Lex xây chatbots với fixed intents/dialog flow — không phải generative AI hay free-form LLM';
+  }
+  // A2I
+  if (/a2i|augmented.ai|human.*loop/.test(lt) && !/confidence|uncertain|review/.test(lowerQ)) {
+    return 'A2I thêm human review cho low-confidence predictions — không phải giải pháp cho core problem của câu hỏi';
+  }
+  // Logistic regression for multi-class or complex
+  if (/logistic.regression/.test(lt) && (/20.categor|many.class|complex|inner.*mechanism/.test(lowerQ))) {
+    return 'Logistic regression giới hạn với linear decision boundaries — khó scale và explain inner mechanism với 20+ categories';
+  }
+  // Linear regression for classification
+  if (/linear.regression/.test(lt) && /classif|categor/.test(lowerQ)) {
+    return 'Linear regression dự đoán giá trị liên tục, không phải tool cho classification tasks';
+  }
+  // Recommendation when not recommendation context
+  if (/recommendation/.test(lt) && !/recommend|suggest|personal/.test(lowerQ)) {
+    return 'Recommendation engine gợi ý items dựa trên user behavior — không phải giải pháp cho bài toán này';
+  }
+  // Translation when not translation context
+  if (/translat/.test(lt) && !/translat|language|multilingual/.test(lowerQ)) {
+    return 'Translation system chuyển đổi ngôn ngữ — không giải quyết bài toán đọc hiểu và trích xuất thông tin';
+  }
+  // NER when not entity extraction context
+  if (/named.entity|ner/.test(lt) && !/entity|extract.*name|named/.test(lowerQ)) {
+    return 'NER nhận diện entities cụ thể (tên, tổ chức, địa điểm) — không phải summarization hay key point extraction';
+  }
+  // Code/sample data for explainability
+  if (/code.*train|training.*data|sample.*data|convergence/.test(lt) && requirements.includes('khả năng giải thích')) {
+    if (/code/.test(lt)) return 'Code training mô tả implementation, không giải thích TẠI SAO model đưa ra prediction cụ thể cho stakeholders';
+    if (/sample.*data|training.*data/.test(lt)) return 'Training data mô tả đầu vào của model, không phải explanation về quyết định của model sau training';
+    if (/convergence/.test(lt)) return 'Convergence tables theo dõi training stability — dành cho ML engineers, không phải explainability cho stakeholders';
+  }
+  // notFor from KB
+  if (kbItem && kbItem.notFor) return escHtml(kbItem.notFor);
+  // Generic
+  const req = requirements[0] || 'yêu cầu trọng tâm';
+  return 'Không đáp ứng trực tiếp "' + req + '" — lựa chọn khác phù hợp hơn cho bài toán này';
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
